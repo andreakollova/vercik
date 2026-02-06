@@ -1,17 +1,18 @@
 
 import { GoogleGenAI } from "@google/genai";
 
-// Fixed: Initializing GoogleGenAI strictly following the guideline to use process.env.API_KEY directly
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || "" });
 
 export const config = {
   runtime: 'edge',
 };
 
 export default async function handler(req: Request) {
-  const { message, history, systemInstruction } = await req.json();
+  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
 
   try {
+    const { message, systemInstruction } = await req.json();
+
     const chat = ai.chats.create({
       model: 'gemini-3-flash-preview',
       config: { systemInstruction }
@@ -21,16 +22,27 @@ export default async function handler(req: Request) {
     
     const stream = new ReadableStream({
       async start(controller) {
-        for await (const chunk of result) {
-          const text = chunk.text;
-          if (text) controller.enqueue(new TextEncoder().encode(text));
+        const encoder = new TextEncoder();
+        try {
+          for await (const chunk of result) {
+            const text = chunk.text;
+            if (text) controller.enqueue(encoder.encode(text));
+          }
+        } catch (e) {
+          console.error("Stream error:", e);
+        } finally {
+          controller.close();
         }
-        controller.close();
       },
     });
 
-    return new Response(stream);
+    return new Response(stream, {
+      headers: { 'Content-Type': 'text/event-stream' }
+    });
   } catch (error: any) {
-    return new Response(JSON.stringify({ error: error.message }), { status: 500 });
+    return new Response(JSON.stringify({ error: error.message }), { 
+      status: 500,
+      headers: { 'Content-Type': 'application/json' }
+    });
   }
 }

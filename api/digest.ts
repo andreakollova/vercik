@@ -1,32 +1,34 @@
 
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || "" });
 
 export const config = {
   maxDuration: 60,
 };
 
-// Pomocná funkcia na sťahovanie a základné parsovanie RSS na serveri
 async function fetchAndParseRSS(url: string, sourceName: string) {
   try {
     const res = await fetch(url, {
-      headers: { 'User-Agent': 'DennoAI-Backend/1.0' },
-      signal: AbortSignal.timeout(8000)
+      headers: { 'User-Agent': 'DennoAI-Vercel/1.0' },
+      signal: AbortSignal.timeout(10000)
     });
     if (!res.ok) return [];
     const text = await res.text();
     
-    // Jednoduché parsovanie pomocou regexu (spoľahlivé pre serverless bez veľkých knižníc)
-    const items = text.split(/<item>|<entry>/).slice(1, 6); // Max 5 správ z jedného zdroja
+    const items = text.split(/<item>|<entry>/).slice(1, 10);
     return items.map(item => {
-      const title = item.match(/<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?<\/title>/)?.[1] || "";
-      const description = item.match(/<description>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?<\/description>|<summary>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?<\/summary>/)?.[1] || "";
-      const link = item.match(/<link>(.*?)<\/link>|<link.*?href="(.*?)"/)?.[1] || item.match(/<link.*?href="(.*?)"/)?.[2] || "";
+      const titleMatch = item.match(/<title[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/);
+      const descMatch = item.match(/<description[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>|<summary[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/summary>/);
+      const linkMatch = item.match(/<link[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/link>|<link.*?href="([\s\S]*?)"/);
+      
+      const title = titleMatch ? titleMatch[1] : "";
+      const description = descMatch ? (descMatch[1] || descMatch[2] || "") : "";
+      const link = linkMatch ? (linkMatch[1] || linkMatch[2] || "") : "";
       
       return {
         title: title.replace(/<[^>]*>?/gm, '').trim(),
-        summary: description.replace(/<[^>]*>?/gm, '').substring(0, 300).trim(),
+        summary: description.replace(/<[^>]*>?/gm, '').substring(0, 400).trim(),
         link: link.trim(),
         source: sourceName
       };
@@ -42,19 +44,18 @@ export default async function handler(req: any, res: any) {
   const { topicUrls, persona, instruction } = req.body;
 
   try {
-    // 1. Sťahujeme správy paralelne na serveri
     const rssPromises = topicUrls.map((t: any) => fetchAndParseRSS(t.url, t.name));
     const nestedArticles = await Promise.all(rssPromises);
-    const allArticles = nestedArticles.flat();
+    const allArticles = nestedArticles.flat().slice(0, 30);
 
     if (allArticles.length === 0) {
-      return res.status(500).json({ error: "Nepodarilo sa stiahnuť žiadne správy z RSS zdrojov." });
+      return res.status(500).json({ error: "Nepodarilo sa stiahnuť správy z RSS." });
     }
 
-    // 2. Posielame správy do Gemini
     const response = await ai.models.generateContent({
       model: 'gemini-3-flash-preview',
-      contents: [{ parts: [{ text: `Vytvor denný prehľad v slovenčine (JSON). Použi tieto články:\n${JSON.stringify(allArticles)}` }] }],
+      contents: [{ parts: [{ text: `Vytvor denný prehľad dňa v slovenčine (JSON).
+      POUŽI TIETO ČLÁNKY: ${JSON.stringify(allArticles)}` }] }],
       config: {
         systemInstruction: instruction,
         temperature: 0.7,
@@ -62,11 +63,18 @@ export default async function handler(req: any, res: any) {
       }
     });
 
-    const result = JSON.parse(response.text);
-    // Pridáme články do výsledku, aby ich mobil mohol zobraziť v zdrojoch
+    let result;
+    try {
+      result = JSON.parse(response.text);
+    } catch (e) {
+      // Fallback pre prípad, že Gemini nevráti čistý JSON
+      const cleanText = response.text.substring(response.text.indexOf('{'), response.text.lastIndexOf('}') + 1);
+      result = JSON.parse(cleanText);
+    }
+
     return res.status(200).json({ ...result, sourceArticles: allArticles });
   } catch (error: any) {
-    console.error("Backend Error:", error);
-    return res.status(500).json({ error: error.message });
+    console.error("Critical API Error:", error);
+    return res.status(500).json({ error: "AI servis momentálne nie je dostupný. Skúste neskôr." });
   }
 }
