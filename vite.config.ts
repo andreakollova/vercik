@@ -8,7 +8,6 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     sourcemap: false,
-    minify: 'terser',
+    // Odstránili sme minify: 'terser', Vite teraz automaticky použije esbuild, ktorý je v balíku
   },
-  // Kľúč tu už nedefinujeme, bude načítaný z process.env priamo na Vercel serveri
 });
