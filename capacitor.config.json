@@ -1,0 +1,14 @@
+
+{
+  "appId": "com.mojeappka.aidenno",
+  "appName": "AI Denný Prehľad",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}
